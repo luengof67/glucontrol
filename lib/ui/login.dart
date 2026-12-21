@@ -3,17 +3,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../services/fb.dart';
-import 'tema.dart';
 
 /// Pantalla de acceso. La cuenta se crea desde la consola de Firebase,
 /// aquí solo se inicia sesión (no hay registro).
 ///
-/// Guarda el correo y la contraseña cifrados en el dispositivo (no en texto
-/// plano) para poder reconectar sola cuando Firebase pierde la sesión por su
-/// cuenta al reabrir la app. Esto es un problema documentado y sin arreglo
-/// oficial en ciertos Android (Xiaomi entre ellos): Firebase dice que no hay
-/// usuario aunque el login anterior fue correcto. La app no puede evitar que
-/// Firebase "olvide", pero sí puede volver a entrar sin pedírtelo.
+/// La contraseña NO se guarda en el dispositivo: se apoya en la sesión
+/// de Firebase, que ya persiste sola. Solo se recuerda el correo para
+/// rellenarlo, y la contraseña guardada por versiones anteriores se
+/// borra al abrir esta pantalla.
 class Login extends StatefulWidget {
   const Login({super.key});
 
@@ -21,28 +18,30 @@ class Login extends StatefulWidget {
   State<Login> createState() => _LoginState();
 }
 
-/// Guardado de credenciales, aislado para poder usarlo también al arrancar
-/// la app (ver ReconectorAutomatico más abajo) sin duplicar claves ni lógica.
+/// Solo recuerda el correo para rellenar el acceso. Nunca la contraseña:
+/// la sesión la mantiene Firebase.
 class CredencialesGuardadas {
   static const _almacen = FlutterSecureStorage();
   static const _kEmail = 'gc_email';
-  static const _kPassword = 'gc_password';
+  static const _kPasswordAntigua = 'gc_password';
 
-  static Future<void> guardar(String email, String password) async {
+  /// Borra la contraseña que guardaban las versiones anteriores.
+  static Future<void> borrarPasswordAntigua() =>
+      _almacen.delete(key: _kPasswordAntigua);
+
+  static Future<void> guardar(String email) async {
+    await borrarPasswordAntigua();
     await _almacen.write(key: _kEmail, value: email);
-    await _almacen.write(key: _kPassword, value: password);
   }
 
   static Future<void> borrar() async {
     await _almacen.delete(key: _kEmail);
-    await _almacen.delete(key: _kPassword);
+    await borrarPasswordAntigua();
   }
 
-  static Future<(String, String)?> leer() async {
-    final email = await _almacen.read(key: _kEmail);
-    final password = await _almacen.read(key: _kPassword);
-    if (email == null || password == null) return null;
-    return (email, password);
+  static Future<String?> leerEmail() async {
+    await borrarPasswordAntigua();
+    return _almacen.read(key: _kEmail);
   }
 }
 
@@ -52,6 +51,16 @@ class _LoginState extends State<Login> {
   bool _cargando = false;
   bool _recordar = true;
   String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    CredencialesGuardadas.leerEmail().then((email) {
+      if (mounted && email != null && _email.text.isEmpty) {
+        _email.text = email;
+      }
+    });
+  }
 
   @override
   void dispose() {
@@ -73,7 +82,7 @@ class _LoginState extends State<Login> {
         password: password,
       );
       if (_recordar) {
-        await CredencialesGuardadas.guardar(email, password);
+        await CredencialesGuardadas.guardar(email);
       } else {
         await CredencialesGuardadas.borrar();
       }
@@ -148,11 +157,11 @@ class _LoginState extends State<Login> {
               CheckboxListTile(
                 value: _recordar,
                 onChanged: (v) => setState(() => _recordar = v ?? true),
-                title: const Text('Mantener la sesión iniciada',
+                title: const Text('Recordar mi correo',
                     style: TextStyle(fontSize: 14)),
                 subtitle: const Text(
-                  'Evita tener que volver a escribir la contraseña si el '
-                  'teléfono cierra la sesión solo',
+                  'La contraseña no se guarda en el dispositivo; '
+                  'la sesión la mantiene Firebase',
                   style: TextStyle(fontSize: 11),
                 ),
                 controlAffinity: ListTileControlAffinity.leading,
@@ -184,45 +193,5 @@ class _LoginState extends State<Login> {
         ),
       ),
     );
-  }
-}
-
-/// Al arrancar sin sesión: si hay credenciales guardadas, entra solo.
-class ReconectorAutomatico extends StatefulWidget {
-  const ReconectorAutomatico({super.key});
-
-  @override
-  State<ReconectorAutomatico> createState() => _ReconectorAutomaticoState();
-}
-
-class _ReconectorAutomaticoState extends State<ReconectorAutomatico> {
-  bool _probando = true;
-
-  @override
-  void initState() {
-    super.initState();
-    _intentar();
-  }
-
-  Future<void> _intentar() async {
-    final creds = await CredencialesGuardadas.leer();
-    if (creds == null) {
-      if (mounted) setState(() => _probando = false);
-      return;
-    }
-    final (email, password) = creds;
-    try {
-      await Fb.auth.signInWithEmailAndPassword(email: email, password: password);
-    } catch (_) {
-      if (mounted) setState(() => _probando = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    if (_probando) {
-      return const Scaffold(body: Center(child: CircularProgressIndicator(color: Tema.acento)));
-    }
-    return const Login();
   }
 }

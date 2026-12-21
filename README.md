@@ -74,8 +74,12 @@ También se lanzan al crear un tag `v*` (APK) o `win-v*` (Windows).
 
 ## Notas técnicas
 
-- Datos en Firestore, escuchados en tiempo real; copia local en un archivo para
-  abrir sin conexión. En Windows la app usa una instancia de Firebase con nombre
+- Datos en Firestore, escuchados en tiempo real; copia local cifrada
+  (AES-256-GCM, clave en el almacén seguro del dispositivo) para abrir sin
+  conexión. La contraseña no se guarda en el dispositivo: la sesión la
+  mantiene Firebase y solo se recuerda el correo.
+- Proyecto Firebase propio para los datos de salud: preparado en
+  `docs/proyecto-propio/` (reglas versionadas y pasos), sin migrar todavía. En Windows la app usa una instancia de Firebase con nombre
   propio y sin persistencia de Firestore (mismo arreglo que ConsultaPrecios,
   incluido el parche del plugin en el workflow).
 - Notificaciones con `flutter_local_notifications`: en Android se repiten solas;

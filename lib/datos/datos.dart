@@ -6,6 +6,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../services/cache_cifrada.dart';
 import '../services/fb.dart';
 import '../services/imagenes.dart';
 import 'modelos.dart';
@@ -167,7 +168,12 @@ class Datos extends ChangeNotifier {
     try {
       final f = await _archivoCache();
       if (f == null || !await f.exists()) return;
-      final j = jsonDecode(await f.readAsString()) as Map<String, dynamic>;
+      final contenido = await f.readAsString();
+      final esAntigua = !CacheCifrada.esCifrada(contenido);
+      final plano =
+          esAntigua ? contenido : await CacheCifrada.descifrar(contenido);
+      if (plano == null) return; // copia cifrada dañada: Firebase la rehace
+      final j = jsonDecode(plano) as Map<String, dynamic>;
       _perfilCrudo = Map<String, dynamic>.from(j['perfil'] ?? {});
       perfil = Perfil.deMapa(_perfilCrudo);
       final cols = Map<String, dynamic>.from(j['cols'] ?? {});
@@ -178,17 +184,23 @@ class Datos extends ChangeNotifier {
       }
       listo = true;
       notifyListeners();
+      if (esAntigua) {
+        // La copia antigua iba en texto plano: se reescribe cifrada ya,
+        // sin esperar a que llegue el servidor.
+        _escribirCache(forzar: true);
+      }
     } catch (_) {
       // Copia dañada: se ignora, Firebase la rehace.
     }
   }
 
-  Future<void> _escribirCache() async {
-    if (!_deServidor) return; // no machacar la copia con datos a medias
+  Future<void> _escribirCache({bool forzar = false}) async {
+    if (!_deServidor && !forzar) return; // no machacar la copia con datos a medias
     try {
       final f = await _archivoCache();
       if (f == null) return;
-      await f.writeAsString(jsonEncode({'perfil': _perfilCrudo, 'cols': _crudo}));
+      final plano = jsonEncode({'perfil': _perfilCrudo, 'cols': _crudo});
+      await f.writeAsString(await CacheCifrada.cifrar(plano));
     } catch (_) {}
   }
 

@@ -1,0 +1,18 @@
+rules_version = '2';
+
+// Reglas para el FUTURO proyecto Firebase propio de GluControl.
+// NO desplegar tal cual en el proyecto compartido de cocina
+// (comparaprecio-a1191): allí este archivo sustituiría las reglas de
+// ComparaPrecios, ConsultaPrecios y Escandallos.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Cada usuario solo accede a sus propios datos de salud.
+    match /glucontrol/{uid}/{document=**} {
+      allow read, write: if request.auth != null && request.auth.uid == uid;
+    }
+    // Todo lo demás, cerrado.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

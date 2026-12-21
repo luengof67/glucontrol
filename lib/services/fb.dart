@@ -30,15 +30,23 @@ class Fb {
           options: DefaultFirebaseOptions.currentPlatform,
         );
       }
-      app = await Firebase.initializeApp(
-        name: 'glucontrol',
-        options: DefaultFirebaseOptions.currentPlatform,
-      );
+      final existentes =
+          Firebase.apps.where((a) => a.name == 'glucontrol').toList();
+      final existente = existentes.isEmpty ? null : existentes.first;
+      app = existente ??
+          await Firebase.initializeApp(
+            name: 'glucontrol',
+            options: DefaultFirebaseOptions.currentPlatform,
+          );
       db.settings = const Settings(persistenceEnabled: false);
     } else {
-      app = await Firebase.initializeApp(
-        options: DefaultFirebaseOptions.currentPlatform,
-      );
+      final existentes =
+          Firebase.apps.where((a) => a.name == '[DEFAULT]').toList();
+      final existente = existentes.isEmpty ? null : existentes.first;
+      app = existente ??
+          await Firebase.initializeApp(
+            options: DefaultFirebaseOptions.currentPlatform,
+          );
     }
   }
 
