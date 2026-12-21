@@ -221,18 +221,21 @@ class PantallaRecordatorios extends StatelessWidget {
                 if (!windows)
                   OutlinedButton.icon(
                       onPressed: () async {
-                        final ok = await Avisos.pedirPermiso();
-                        if (context.mounted) {
-                          avisar(context,
-                              ok ? 'Permiso de notificaciones concedido' : 'Sin permiso: actívalo en Ajustes del móvil');
-                        }
+                        final estado = await Avisos.pedirPermiso(pedirAlarmasExactas: true);
+                        if (context.mounted) avisar(context, estado.mensaje);
                       },
                       icon: const Icon(Icons.notifications_outlined),
                       label: const Text('Permitir notificaciones')),
                 OutlinedButton.icon(
                     onPressed: () async {
-                      await Avisos.probar();
-                      if (context.mounted) avisar(context, 'Notificación de prueba enviada');
+                      final estado = await Avisos.probar();
+                      if (context.mounted) {
+                        avisar(
+                            context,
+                            estado.notificaciones == true
+                                ? 'Notificación de prueba enviada'
+                                : estado.mensaje);
+                      }
                     },
                     icon: const Icon(Icons.notifications_active_outlined),
                     label: const Text('Probar notificación')),

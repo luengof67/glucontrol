@@ -6,7 +6,10 @@ import 'package:timezone/timezone.dart' as tz;
 
 import '../datos/datos.dart';
 import '../datos/modelos.dart';
+import '../datos/permisos_avisos.dart';
 import '../datos/rutina_avisos.dart';
+
+export '../datos/permisos_avisos.dart';
 
 /// Notificaciones: recordatorios, tomas de medicación y stock.
 ///
@@ -38,6 +41,7 @@ class Avisos {
   );
 
   static Future<void> iniciar() async {
+    if (_listo) return;
     if (!_android && !_windows) return;
     try {
       tzdata.initializeTimeZones();
@@ -58,27 +62,86 @@ class Avisos {
     }
   }
 
-  /// Android 13+: pide permiso para mostrar notificaciones.
-  /// Devuelve si quedó permitido (en Windows no hace falta pedirlo).
-  static Future<bool> pedirPermiso() async {
-    if (!_listo) return false;
-    if (!_android) return true;
-    final a = _p.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
-    return await a?.requestNotificationsPermission() ?? false;
+  /// Si la inicialización falló o tardó más que el límite del arranque,
+  /// se reintenta aquí en vez de dar los permisos por denegados.
+  static Future<bool> _asegurarListo() async {
+    if (!_listo) await iniciar();
+    return _listo;
   }
 
-  static Future<void> probar() async {
-    if (!_listo) return;
-    await pedirPermiso();
+  static AndroidFlutterLocalNotificationsPlugin? get _pluginAndroid =>
+      _p.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+
+  /// Estado real de los permisos, comprobado en el sistema.
+  static Future<EstadoPermisosAvisos> estadoPermisos() async {
+    if (!await _asegurarListo()) return const EstadoPermisosAvisos(listo: false);
+    if (!_android) return const EstadoPermisosAvisos(listo: true, notificaciones: true);
+    final a = _pluginAndroid;
+    bool? notificaciones, alarmas;
+    try {
+      notificaciones = await a?.areNotificationsEnabled();
+    } catch (e) {
+      debugPrint('Avisos: areNotificationsEnabled: $e');
+    }
+    try {
+      alarmas = await a?.canScheduleExactNotifications();
+    } catch (e) {
+      debugPrint('Avisos: canScheduleExactNotifications: $e');
+    }
+    return EstadoPermisosAvisos(listo: true, notificaciones: notificaciones, alarmasExactas: alarmas);
+  }
+
+  /// Pide los permisos que falten y devuelve el estado real de después.
+  ///
+  /// Si ya están permitidos no pide nada. La respuesta de la petición no
+  /// manda: se vuelve a comprobar el estado en el sistema, que es lo que
+  /// se ve en Ajustes del móvil. Las alarmas exactas solo se piden si
+  /// [pedirAlarmasExactas] (desde el botón, no al abrir la app, porque
+  /// abre la pantalla de Ajustes).
+  static Future<EstadoPermisosAvisos> pedirPermiso({bool pedirAlarmasExactas = false}) async {
+    var estado = await estadoPermisos();
+    if (!estado.listo || !_android) return estado;
+    final a = _pluginAndroid;
+    if (estado.notificaciones != true) {
+      bool? respuesta;
+      try {
+        respuesta = await a?.requestNotificationsPermission();
+      } catch (e) {
+        debugPrint('Avisos: requestNotificationsPermission: $e');
+      }
+      final real = (await estadoPermisos()).notificaciones;
+      estado = EstadoPermisosAvisos(
+        listo: true,
+        notificaciones: permisoConcedido(real, respuesta),
+        alarmasExactas: estado.alarmasExactas,
+      );
+    }
+    if (pedirAlarmasExactas && estado.alarmasExactas == false) {
+      try {
+        await a?.requestExactAlarmsPermission();
+      } catch (e) {
+        debugPrint('Avisos: requestExactAlarmsPermission: $e');
+      }
+      estado = await estadoPermisos();
+    }
+    return estado;
+  }
+
+  /// Envía la notificación de prueba si hay permiso; devuelve el estado
+  /// para poder decir qué falta si no se puede enviar.
+  static Future<EstadoPermisosAvisos> probar() async {
+    final estado = await pedirPermiso();
+    if (!estado.listo || estado.notificaciones != true) return estado;
     await _p.show(
         id: 1, title: 'GluControl', body: 'Las notificaciones funcionan.', notificationDetails: _detalles);
+    return estado;
   }
 
   /// Vuelve a programar todo a partir de los recordatorios y medicamentos.
   /// Solo hace algo si ha cambiado alguno de ellos, o si una medida/toma de
   /// hoy ha pasado a estar hecha (o al revés), o si [forzar].
   static Future<void> reprogramar(Datos d, {bool forzar = false}) async {
-    if (!_listo) return;
+    if (!await _asegurarListo()) return;
     final items = <_Item>[];
     for (final r in d.recordatorios.where((r) => r.activo && r.dias.isNotEmpty)) {
       final comprobable = r.tipo == 'glucemia' && r.momento.isNotEmpty;
@@ -176,7 +239,7 @@ class Avisos {
 
   /// Una vez al día, al abrir la app: aviso si hay medicación agotada o baja.
   static Future<void> avisoStock(Datos d) async {
-    if (!_listo) return;
+    if (!await _asegurarListo()) return;
     const almacen = FlutterSecureStorage();
     final hoy = hoyTexto();
     if (await almacen.read(key: 'gc_aviso_stock') == hoy) return;
