@@ -4,6 +4,11 @@
 /// si el plugin no había terminado de inicializarse, o la respuesta venía
 /// vacía, decía «Sin permiso» aunque en Ajustes del móvil estuviera todo
 /// permitido. Ahora manda el estado real comprobado en el sistema.
+///
+/// Y si la preparación de las notificaciones falla, el error se guarda y
+/// se enseña (paso + detalle corto): sin eso, en el móvil de Jose solo se
+/// veía un genérico «cierra y vuelve a abrirla» y no había forma de saber
+/// qué paso había caído.
 class EstadoPermisosAvisos {
   /// El plugin de notificaciones quedó inicializado.
   final bool listo;
@@ -15,10 +20,15 @@ class EstadoPermisosAvisos {
   /// pudo comprobar.
   final bool? alarmasExactas;
 
+  /// Último error al preparar las notificaciones, ya resumido para
+  /// enseñarlo en pantalla. Nulo si la preparación fue bien.
+  final String? errorPreparacion;
+
   const EstadoPermisosAvisos({
     required this.listo,
     this.notificaciones,
     this.alarmasExactas,
+    this.errorPreparacion,
   });
 
   bool get todoPermitido =>
@@ -27,8 +37,14 @@ class EstadoPermisosAvisos {
   /// Qué decirle a Jose, distinguiendo qué permiso falta de verdad.
   String get mensaje {
     if (!listo) {
+      final detalle = errorPreparacion;
+      if (detalle != null && detalle.isNotEmpty) {
+        return 'No se pudieron preparar las notificaciones ($detalle). '
+            'Toca «Permitir notificaciones» para reintentarlo; '
+            'si sigue igual, manda una captura de este mensaje';
+      }
       return 'No se pudieron preparar las notificaciones: '
-          'cierra GluControl y vuelve a abrirla';
+          'toca «Permitir notificaciones» para reintentarlo';
     }
     if (notificaciones != true) {
       return 'Sin permiso de notificaciones: actívalo en Ajustes → '
@@ -50,3 +66,32 @@ class EstadoPermisosAvisos {
 /// comprobar el estado.
 bool permisoConcedido(bool? estadoReal, bool? respuestaPeticion) =>
     estadoReal ?? respuestaPeticion ?? false;
+
+/// Iconos de notificación a probar, en orden: primero la gota de siempre
+/// y, si el móvil no la resuelve, el icono de la app. Antes un icono que
+/// no se encontraba tumbaba toda la preparación y no había avisos.
+const iconosNotificacion = ['ic_stat_gota', 'ic_launcher'];
+
+/// Siguiente icono a probar tras fallar [actual], o nulo si ya no quedan.
+String? siguienteIconoNotificacion(String actual) {
+  final i = iconosNotificacion.indexOf(actual);
+  if (i < 0 || i + 1 >= iconosNotificacion.length) return null;
+  return iconosNotificacion[i + 1];
+}
+
+/// Resume un error de preparación para enseñarlo en pantalla: paso que
+/// falló y detalle en una línea, sin trazas ni textos enormes. Así una
+/// captura de Jose dice exactamente qué cayó.
+String resumirErrorPreparacion(String paso, Object? error) {
+  var detalle = '${error ?? 'sin detalle'}'
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim();
+  // Las excepciones de plataforma traen prefijos largos; fuera.
+  detalle = detalle
+      .replaceFirst(RegExp(r'^PlatformException\([^,]*,\s*'), '')
+      .replaceFirst(RegExp(r'^Exception:\s*'), '');
+  if (detalle.endsWith(')')) detalle = detalle.substring(0, detalle.length - 1);
+  if (detalle.length > 140) detalle = '${detalle.substring(0, 137)}…';
+  if (detalle.isEmpty) detalle = 'sin detalle';
+  return '$paso: $detalle';
+}

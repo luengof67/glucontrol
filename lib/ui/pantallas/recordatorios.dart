@@ -215,6 +215,19 @@ class PantallaRecordatorios extends StatelessWidget {
                   'la app, así que ábrela de vez en cuando. '
                   '${windows ? '' : 'Si no te llegan, revisa el permiso de notificaciones y que el ahorro de batería no limite GluControl.'}',
             ),
+            if (Avisos.ultimoError != null)
+              Tarjeta(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  const Text('Último error al preparar las notificaciones',
+                      style: TextStyle(fontWeight: FontWeight.w700)),
+                  const SizedBox(height: 4),
+                  SelectableText(Avisos.ultimoError!,
+                      style: const TextStyle(fontSize: 12.5, color: Tema.gris)),
+                  const SizedBox(height: 4),
+                  const Text('Si vuelve a salir al tocar «Permitir notificaciones», manda una captura de esto.',
+                      style: TextStyle(fontSize: 11.5, color: Tema.gris)),
+                ]),
+              ),
             Padding(
               padding: const EdgeInsets.all(12),
               child: Wrap(spacing: 8, runSpacing: 8, children: [

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -25,40 +27,134 @@ class Avisos {
   static bool _listo = false;
   static String _ultimaFirma = '';
 
+  /// Preparación en curso, compartida: el arranque y el botón de
+  /// Recordatorios esperan la misma en vez de lanzar dos a la vez sobre
+  /// el mismo plugin (antes, si el arranque tardaba más de su límite,
+  /// el botón lanzaba otra en paralelo).
+  static Future<void>? _preparando;
+
+  /// Último error de preparación, resumido para enseñarlo en pantalla.
+  static String? _ultimoError;
+
+  /// Icono que quedó en uso tras la preparación.
+  static String _icono = iconosNotificacion.first;
+
   static bool get _android => !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
   static bool get _windows => !kIsWeb && defaultTargetPlatform == TargetPlatform.windows;
 
-  static const _detalles = NotificationDetails(
-    android: AndroidNotificationDetails(
-      'recordatorios',
-      'Recordatorios',
-      channelDescription: 'Medicación, medir la glucosa y citas',
-      importance: Importance.high,
-      priority: Priority.high,
-      icon: 'ic_stat_gota',
-    ),
-    windows: WindowsNotificationDetails(),
-  );
+  /// Último error al preparar las notificaciones, si lo hubo.
+  static String? get ultimoError => _ultimoError;
 
-  static Future<void> iniciar() async {
-    if (_listo) return;
-    if (!_android && !_windows) return;
+  static NotificationDetails get _detalles => NotificationDetails(
+        android: AndroidNotificationDetails(
+          'recordatorios',
+          'Recordatorios',
+          channelDescription: 'Medicación, medir la glucosa y citas',
+          importance: Importance.high,
+          priority: Priority.high,
+          icon: _icono,
+        ),
+        windows: const WindowsNotificationDetails(),
+      );
+
+  static Future<void> iniciar() {
+    if (_listo) return Future.value();
+    if (!_android && !_windows) return Future.value();
+    return _preparando ??= _preparar().whenComplete(() => _preparando = null);
+  }
+
+  /// Preparación por pasos aislados: si un paso cae, se sabe cuál y el
+  /// resto no se queda a medias en silencio. El error queda guardado
+  /// para enseñarlo en Recordatorios.
+  static Future<void> _preparar() async {
+    try {
+      await _prepararPasos();
+    } catch (e) {
+      // Nada de la preparación debe tumbar el arranque ni el botón.
+      _listo = false;
+      _ultimoError = resumirErrorPreparacion('preparar', e);
+      debugPrint('Avisos: $_ultimoError');
+    }
+  }
+
+  static Future<void> _prepararPasos() async {
+    _prepararZonaHoraria();
+    Object? ultimoFallo;
+    // Primero la gota de siempre; si el móvil no resuelve ese icono,
+    // se reintenta con el icono de la app en vez de quedarse sin avisos.
+    for (final icono in iconosNotificacion) {
+      try {
+        await _inicializarPlugin(icono);
+        _icono = icono;
+        ultimoFallo = null;
+        break;
+      } catch (e) {
+        ultimoFallo = e;
+        debugPrint('Avisos: inicializar con $icono: $e');
+      }
+    }
+    if (ultimoFallo != null) {
+      _listo = false;
+      _ultimoError = resumirErrorPreparacion('inicializar', ultimoFallo);
+      return;
+    }
+    final canalOk = await _crearCanal();
+    _listo = true;
+    if (canalOk) _ultimoError = null;
+  }
+
+  static void _prepararZonaHoraria() {
     try {
       tzdata.initializeTimeZones();
       tz.setLocalLocation(tz.getLocation('Europe/Madrid'));
-      await _p.initialize(
-        settings: const InitializationSettings(
-          android: AndroidInitializationSettings('ic_stat_gota'),
-          windows: WindowsInitializationSettings(
-            appName: 'GluControl',
-            appUserModelId: 'JoseLuengo.GluControl',
-            guid: '5b3c2a7e-6f1d-4e8a-9c2b-7d4f1a0e9b63',
-          ),
-        ),
-      );
-      _listo = true;
     } catch (e) {
-      debugPrint('Avisos: $e');
+      // Sin zona de Madrid se sigue con la que traiga el sistema: los
+      // avisos se programan igual, no se cae toda la preparación.
+      debugPrint('Avisos: zona horaria: $e');
+      try {
+        tz.setLocalLocation(tz.UTC);
+      } catch (_) {}
+    }
+  }
+
+  static Future<void> _inicializarPlugin(String icono) async {
+    final ok = await _p
+        .initialize(
+          settings: InitializationSettings(
+            android: AndroidInitializationSettings(icono),
+            windows: const WindowsInitializationSettings(
+              appName: 'GluControl',
+              appUserModelId: 'JoseLuengo.GluControl',
+              guid: '5b3c2a7e-6f1d-4e8a-9c2b-7d4f1a0e9b63',
+            ),
+          ),
+        )
+        .timeout(const Duration(seconds: 10));
+    // initialize puede devolver false sin lanzar: eso también es fallo.
+    if (ok == false) {
+      throw StateError('el plugin devolvió false con el icono $icono');
+    }
+  }
+
+  /// Canal creado de forma explícita, no confiando en que nazca al
+  /// primer aviso. Si falla, queda anotado pero los avisos siguen:
+  /// Android crea el canal al mostrar la primera notificación.
+  static Future<bool> _crearCanal() async {
+    if (!_android) return true;
+    try {
+      await _pluginAndroid
+          ?.createNotificationChannel(const AndroidNotificationChannel(
+            'recordatorios',
+            'Recordatorios',
+            description: 'Medicación, medir la glucosa y citas',
+            importance: Importance.high,
+          ))
+          .timeout(const Duration(seconds: 10));
+      return true;
+    } catch (e) {
+      debugPrint('Avisos: crear canal: $e');
+      _ultimoError = resumirErrorPreparacion('canal', e);
+      return false;
     }
   }
 
@@ -74,8 +170,13 @@ class Avisos {
 
   /// Estado real de los permisos, comprobado en el sistema.
   static Future<EstadoPermisosAvisos> estadoPermisos() async {
-    if (!await _asegurarListo()) return const EstadoPermisosAvisos(listo: false);
-    if (!_android) return const EstadoPermisosAvisos(listo: true, notificaciones: true);
+    if (!await _asegurarListo()) {
+      return EstadoPermisosAvisos(listo: false, errorPreparacion: _ultimoError);
+    }
+    if (!_android) {
+      return EstadoPermisosAvisos(
+          listo: true, notificaciones: true, errorPreparacion: _ultimoError);
+    }
     final a = _pluginAndroid;
     bool? notificaciones, alarmas;
     try {
@@ -88,7 +189,11 @@ class Avisos {
     } catch (e) {
       debugPrint('Avisos: canScheduleExactNotifications: $e');
     }
-    return EstadoPermisosAvisos(listo: true, notificaciones: notificaciones, alarmasExactas: alarmas);
+    return EstadoPermisosAvisos(
+        listo: true,
+        notificaciones: notificaciones,
+        alarmasExactas: alarmas,
+        errorPreparacion: _ultimoError);
   }
 
   /// Pide los permisos que falten y devuelve el estado real de después.
@@ -114,6 +219,7 @@ class Avisos {
         listo: true,
         notificaciones: permisoConcedido(real, respuesta),
         alarmasExactas: estado.alarmasExactas,
+        errorPreparacion: estado.errorPreparacion,
       );
     }
     if (pedirAlarmasExactas && estado.alarmasExactas == false) {
@@ -132,8 +238,14 @@ class Avisos {
   static Future<EstadoPermisosAvisos> probar() async {
     final estado = await pedirPermiso();
     if (!estado.listo || estado.notificaciones != true) return estado;
-    await _p.show(
-        id: 1, title: 'GluControl', body: 'Las notificaciones funcionan.', notificationDetails: _detalles);
+    try {
+      await _p.show(
+          id: 1, title: 'GluControl', body: 'Las notificaciones funcionan.', notificationDetails: _detalles);
+    } catch (e) {
+      _ultimoError = resumirErrorPreparacion('probar', e);
+      debugPrint('Avisos: $_ultimoError');
+      return EstadoPermisosAvisos(listo: false, errorPreparacion: _ultimoError);
+    }
     return estado;
   }
 

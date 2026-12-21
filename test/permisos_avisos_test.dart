@@ -43,7 +43,16 @@ void main() {
     test('plugin sin inicializar no se confunde con permiso denegado', () {
       const e = EstadoPermisosAvisos(listo: false);
       expect(e.todoPermitido, isFalse);
-      expect(e.mensaje, contains('vuelve a abrirla'));
+      expect(e.mensaje, contains('preparar las notificaciones'));
+      expect(e.mensaje, contains('reintentarlo'));
+      expect(e.mensaje, isNot(contains('Sin permiso')));
+    });
+
+    test('si la preparación falló, el mensaje enseña paso y detalle', () {
+      const e = EstadoPermisosAvisos(
+          listo: false, errorPreparacion: 'inicializar: icono no encontrado');
+      expect(e.mensaje, contains('inicializar: icono no encontrado'));
+      expect(e.mensaje, contains('captura'));
       expect(e.mensaje, isNot(contains('Sin permiso')));
     });
 
@@ -51,6 +60,36 @@ void main() {
       const e = EstadoPermisosAvisos(listo: true, notificaciones: true);
       expect(e.todoPermitido, isTrue);
       expect(e.mensaje, contains('concedido'));
+    });
+  });
+
+  group('resumirErrorPreparacion', () {
+    test('paso y detalle en una línea', () {
+      expect(resumirErrorPreparacion('inicializar', Exception('icono\nno  encontrado')),
+          'inicializar: icono no encontrado');
+    });
+
+    test('quita el prefijo largo de PlatformException', () {
+      final r = resumirErrorPreparacion(
+          'canal', 'PlatformException(error, no se pudo crear, null, null)');
+      expect(r, startsWith('canal: no se pudo crear'));
+      expect(r, isNot(contains('PlatformException')));
+    });
+
+    test('detalle enorme se recorta y sin detalle no queda vacío', () {
+      expect(resumirErrorPreparacion('inicializar', 'x' * 500).length,
+          lessThan(170));
+      expect(resumirErrorPreparacion('canal', null), 'canal: sin detalle');
+      expect(resumirErrorPreparacion('canal', ''), 'canal: sin detalle');
+    });
+  });
+
+  group('icono de reserva', () {
+    test('primero la gota y después el icono de la app', () {
+      expect(iconosNotificacion.first, 'ic_stat_gota');
+      expect(siguienteIconoNotificacion('ic_stat_gota'), 'ic_launcher');
+      expect(siguienteIconoNotificacion('ic_launcher'), isNull);
+      expect(siguienteIconoNotificacion('otro'), isNull);
     });
   });
 }
