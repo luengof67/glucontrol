@@ -10,7 +10,7 @@ quedan guardadas en `legacy/` como referencia.
 
 | Pantalla | Contenido |
 |---|---|
-| Inicio | Última medida, huecos del día por momento, media de hoy, tiempo en rango, HbA1c, peso, gráfica 7/30 días, observaciones, medicación del día con casillas, comidas y próximas citas. Avisos de bajada/subida y de "llevas X h sin medir". |
+| Inicio | Atajos «Medir rápido» por momento, última medida, huecos del día por momento, media de hoy, tiempo en rango, HbA1c, peso, gráfica 7/30 días, observaciones, medicación del día con casillas, comidas y próximas citas. Avisos de bajada/subida y de "llevas X h sin medir". |
 | Glucemia | Historial agrupado por día, filtro por momento, alta y **edición**. Al apuntar una bajada muestra la regla del 15. |
 | Estadísticas | 7/14/28/90 días: media, tiempo en rango en 5 bandas (consenso internacional), variabilidad (CV), HbA1c estimada (GMI), perfil del día, media por momento, evolución diaria y semanal, observaciones automáticas. |
 | HbA1c | Resultados, evolución, comparación con la estimada. |
@@ -20,8 +20,8 @@ quedan guardadas en `legacy/` como referencia.
 | Medicación | Stock con días restantes, tomas de hoy por horario (casillas), reponer, deshacer toma, **aviso a cada hora de toma**. |
 | Recordatorios | Por días de la semana; notificaciones en Android y en Windows. |
 | Citas, Informes, Emergencias | Citas próximas/pasadas; informes con foto y buscador; contactos con llamada y WhatsApp con tus datos, botón 112. |
-| Asistente IA | Análisis rápidos y chat con Claude sobre tus datos (clave propia de Anthropic). |
-| Ajustes | Perfil y objetivos, **informe PDF para el médico**, copia JSON, CSV para Excel, importar copias antiguas, clave de la IA. |
+| Asistente IA | Análisis rápidos y chat con Claude sobre tus datos (clave propia de Anthropic, modelo barato por defecto, contexto reducido sin fecha de nacimiento ni contenido de informes y tope de 30 consultas/día por dispositivo). |
+| Ajustes | Perfil y objetivos, **informe PDF para el médico** (completo o resumen de una página), copia automática diaria cifrada comprobable, copia JSON, CSV para Excel, importar copias antiguas con revisión previa, clave de la IA. |
 
 ## Puesta en marcha (una sola vez)
 
@@ -34,10 +34,16 @@ de `match /databases/{database}/documents { … }` en *Firestore → Reglas* de 
 consola de Firebase, y publica:
 
 ```
+match /glucontrol/{uid} {
+  allow read, write: if request.auth != null && request.auth.uid == uid;
+}
 match /glucontrol/{uid}/{document=**} {
   allow read, write: if request.auth != null && request.auth.uid == uid;
 }
 ```
+
+Hacen falta los dos bloques: el primero es el documento del perfil y el
+segundo, las colecciones.
 
 (Las reglas tienen que empezar por `rules_version = '2';`, que es lo normal.)
 Si falta la regla, la app avisa arriba con "Sin sincronizar".
@@ -89,3 +95,11 @@ También se lanzan al crear un tag `v*` (APK) o `win-v*` (Windows).
 - Las fotos (informes) se reducen a JPEG y van dentro del propio registro.
 - Las observaciones automáticas y el asistente son orientativos; no sustituyen
   al médico.
+- Copia automática: una vez al día, con la app sincronizada, se guarda en
+  el dispositivo una copia completa cifrada, separada de la caché. En
+  Ajustes se puede comprobar que se descifra y que cada registro se puede
+  restaurar, sin importar nada. Antes de importar una copia manual también
+  se revisa y se enseña qué trae.
+- Proyecto Firebase propio y repo privado: pasos en
+  `docs/proyecto-propio/`; no se migra ni se cambia la visibilidad sin
+  hacerlo con Jose.

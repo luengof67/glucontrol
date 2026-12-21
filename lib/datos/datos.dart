@@ -9,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 import '../services/cache_cifrada.dart';
 import '../services/fb.dart';
 import '../services/imagenes.dart';
+import 'copia.dart';
 import 'modelos.dart';
 
 /// Nombres de las colecciones dentro de `glucontrol/{uid}`.
@@ -67,6 +68,9 @@ class Datos extends ChangeNotifier {
   Map<String, dynamic> _perfilCrudo = {};
   Timer? _temporizadorCache;
 
+  /// Cuándo se hizo la última copia automática cifrada en este dispositivo.
+  DateTime? ultimaCopiaAutomatica;
+
   DocumentReference<Map<String, dynamic>> get _raiz =>
       Fb.db.collection('glucontrol').doc(uid);
   CollectionReference<Map<String, dynamic>> col(String c) => _raiz.collection(c);
@@ -77,6 +81,7 @@ class Datos extends ChangeNotifier {
     if (uid == nuevoUid && _subs.isNotEmpty) return;
     await parar();
     uid = nuevoUid;
+    await _leerFechaCopiaAutomatica();
     await _leerCache();
     _escuchar();
   }
@@ -201,7 +206,76 @@ class Datos extends ChangeNotifier {
       if (f == null) return;
       final plano = jsonEncode({'perfil': _perfilCrudo, 'cols': _crudo});
       await f.writeAsString(await CacheCifrada.cifrar(plano));
+      await _copiaAutomaticaSiToca();
     } catch (_) {}
+  }
+
+  // ─── Copia automática ───────────────────────────────────────────────────
+  //
+  // Una vez al día, con datos ya del servidor, se guarda en el dispositivo
+  // una copia completa CIFRADA (mismo cifrado que la copia local), separada
+  // de la caché: si la caché se daña, esta sigue. No sale del dispositivo;
+  // la copia para llevarse sigue siendo el JSON manual de Ajustes.
+
+  Future<File?> _archivoCopiaAutomatica() async {
+    if (kIsWeb || uid == null) return null;
+    final dir = await getApplicationSupportDirectory();
+    return File('${dir.path}${Platform.pathSeparator}glucontrol_copia_auto_$uid.json');
+  }
+
+  Future<File?> _archivoFechaCopia() async {
+    if (kIsWeb || uid == null) return null;
+    final dir = await getApplicationSupportDirectory();
+    return File('${dir.path}${Platform.pathSeparator}glucontrol_copia_auto_$uid.fecha');
+  }
+
+  Future<void> _leerFechaCopiaAutomatica() async {
+    try {
+      final f = await _archivoFechaCopia();
+      if (f == null || !await f.exists()) return;
+      ultimaCopiaAutomatica = DateTime.tryParse((await f.readAsString()).trim());
+    } catch (_) {}
+  }
+
+  Future<void> _copiaAutomaticaSiToca() async {
+    try {
+      final ultima = ultimaCopiaAutomatica;
+      if (ultima != null && DateTime.now().difference(ultima).inHours < 24) return;
+      final f = await _archivoCopiaAutomatica();
+      if (f == null) return;
+      await f.writeAsString(await CacheCifrada.cifrar(exportarJson()));
+      final ahora = DateTime.now();
+      ultimaCopiaAutomatica = ahora;
+      final ff = await _archivoFechaCopia();
+      await ff?.writeAsString(ahora.toIso8601String());
+      notifyListeners();
+    } catch (_) {
+      // Sin copia automática hoy: la caché y la nube siguen como estaban.
+    }
+  }
+
+  /// Comprueba que la copia automática se puede restaurar: se descifra y
+  /// cada registro se lee con los modelos actuales, sin importar nada.
+  Future<String> comprobarCopiaAutomatica() async {
+    try {
+      final f = await _archivoCopiaAutomatica();
+      if (f == null) return 'En esta plataforma no hay copia automática local.';
+      if (!await f.exists()) {
+        return 'Aún no hay copia automática: se hace sola una vez al día con la app sincronizada.';
+      }
+      final plano = await CacheCifrada.descifrar(await f.readAsString());
+      if (plano == null) return 'La copia automática está dañada y no se puede descifrar.';
+      final j = jsonDecode(plano) as Map<String, dynamic>;
+      final r = revisarCopia(j);
+      final cuando = ultimaCopiaAutomatica == null
+          ? ''
+          : ' del ${fechaBonita(fechaTexto(ultimaCopiaAutomatica!))}';
+      return r.valida
+          ? 'Copia automática$cuando restaurable. ${r.resumen}'
+          : 'Copia automática$cuando NO restaurable. ${r.resumen}';
+    } catch (_) {
+      return 'La copia automática no se ha podido comprobar.';
+    }
   }
 
   // ─── Guardar y borrar ───────────────────────────────────────────────────

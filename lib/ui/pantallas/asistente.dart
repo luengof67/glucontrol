@@ -4,6 +4,7 @@ import 'package:share_plus/share_plus.dart';
 
 import '../../datos/datos.dart';
 import '../../services/ia.dart';
+import '../../services/limite_ia.dart';
 import '../comun.dart';
 import '../marco.dart';
 import '../tema.dart';
@@ -21,12 +22,16 @@ class _PantallaAsistenteState extends State<PantallaAsistente> {
   final _scroll = ScrollController();
   bool _pensando = false;
   bool? _hayClave;
+  int? _usoIA;
 
   @override
   void initState() {
     super.initState();
     IA.clave().then((k) {
       if (mounted) setState(() => _hayClave = k != null);
+    });
+    IA.usoHoy().then((n) {
+      if (mounted) setState(() => _usoIA = n);
     });
   }
 
@@ -56,6 +61,9 @@ class _PantallaAsistenteState extends State<PantallaAsistente> {
     } catch (e) {
       setState(() => _mensajes.add(('error', e.toString())));
     } finally {
+      IA.usoHoy().then((n) {
+        if (mounted) setState(() => _usoIA = n);
+      });
       if (mounted) setState(() => _pensando = false);
       _bajar();
     }
@@ -99,9 +107,15 @@ class _PantallaAsistenteState extends State<PantallaAsistente> {
                   onPressed: () => _enviar(e.value.$2, visible: 'Análisis: ${e.value.$1}'),
                 ),
             ]),
+            if (_usoIA != null) ...[
+              const SizedBox(height: 10),
+              Text('Consultas hoy: $_usoIA de ${LimiteIA.limiteDiario} (tope de gasto diario).',
+                  style: const TextStyle(fontSize: 11.5, color: Tema.gris)),
+            ],
             const SizedBox(height: 14),
             const Text(
-              'Al preguntar se envía a Anthropic un resumen de tus registros. Las respuestas son orientativas: '
+              'Al preguntar se envía a Anthropic un resumen reducido de tus registros (sin fecha de '
+              'nacimiento ni contenido de informes). Las respuestas son orientativas: '
               'las decisiones de tratamiento son de tu médico.',
               style: TextStyle(fontSize: 11.5, color: Tema.gris),
             ),

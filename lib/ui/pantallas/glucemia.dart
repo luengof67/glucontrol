@@ -7,8 +7,8 @@ import '../comun.dart';
 import '../tema.dart';
 
 /// Alta o edición de una glucemia.
-Future<void> abrirLectura(BuildContext context, [Lectura? l]) async {
-  final guardada = await showDialog<Lectura>(context: context, builder: (_) => _FormLectura(l));
+Future<void> abrirLectura(BuildContext context, [Lectura? l, String? momento]) async {
+  final guardada = await showDialog<Lectura>(context: context, builder: (_) => _FormLectura(l, momento));
   if (guardada == null || !context.mounted) return;
   final p = Datos.i.perfil;
   final n = nivelDe(guardada.valor, p);
@@ -48,7 +48,8 @@ Future<void> abrirLectura(BuildContext context, [Lectura? l]) async {
 
 class _FormLectura extends StatefulWidget {
   final Lectura? l;
-  const _FormLectura(this.l);
+  final String? momentoInicial;
+  const _FormLectura(this.l, [this.momentoInicial]);
 
   @override
   State<_FormLectura> createState() => _FormLecturaState();
@@ -67,7 +68,7 @@ class _FormLecturaState extends State<_FormLectura> {
     final l = widget.l;
     fecha = l?.fecha ?? fechaTexto(ahora);
     hora = l?.hora ?? horaTexto(ahora);
-    momento = l?.momento ?? Momento.sugerido(ahora);
+    momento = l?.momento ?? widget.momentoInicial ?? Momento.sugerido(ahora);
     if (l != null) {
       valor.text = '${l.valor}';
       notas.text = l.notas;

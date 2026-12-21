@@ -80,6 +80,20 @@ class _PantallaInicioState extends State<PantallaInicio> {
                           ),
                         ]),
                 ),
+                Rotulo('Medir rápido'),
+                Tarjeta(
+                  child: Wrap(spacing: 8, runSpacing: 8, children: [
+                    for (final m in Momento.lista.where((m) => m.clave != 'otro'))
+                      ActionChip(
+                        avatar: Icon(
+                            lHoy.any((x) => x.momento == m.clave) ? Icons.check : Icons.water_drop_outlined,
+                            size: 16,
+                            color: Tema.acento),
+                        label: Text(m.corto),
+                        onPressed: () => abrirLectura(context, null, m.clave),
+                      ),
+                  ]),
+                ),
                 Rotulo('Hoy'),
                 Tarjeta(
                   child: Wrap(spacing: 8, runSpacing: 8, children: [

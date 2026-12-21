@@ -5,11 +5,13 @@ import 'package:flutter/material.dart';
 import 'package:printing/printing.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../datos/copia.dart';
 import '../../datos/datos.dart';
 import '../../datos/modelos.dart';
 import '../../services/archivos.dart';
 import '../../services/fb.dart';
 import '../../services/ia.dart';
+import '../../services/limite_ia.dart';
 import '../../services/informe_pdf.dart';
 import '../comun.dart';
 import '../login.dart';
@@ -28,6 +30,7 @@ class _PantallaAjustesState extends State<PantallaAjustes> {
   final horasAviso = TextEditingController(), clave = TextEditingController(), modelo = TextEditingController();
   String tipo = 'Tipo 2', fechaNac = '';
   bool verClave = false, ocupado = false;
+  int? usoIA;
   int diasInforme = 90;
 
   @override
@@ -36,6 +39,9 @@ class _PantallaAjustesState extends State<PantallaAjustes> {
     _cargar();
     IA.clave().then((k) {
       if (mounted && k != null) setState(() => clave.text = k);
+    });
+    IA.usoHoy().then((n) {
+      if (mounted) setState(() => usoIA = n);
     });
   }
 
@@ -48,7 +54,7 @@ class _PantallaAjustesState extends State<PantallaAjustes> {
     metaMax.text = '${p.metaMax}';
     metaHba.text = num1(p.metaHba);
     horasAviso.text = '${p.horasAviso}';
-    modelo.text = p.modeloIA;
+    modelo.text = IA.modeloEfectivo(p.modeloIA);
     tipo = p.tipo;
     fechaNac = p.fechaNac;
   }
@@ -117,6 +123,16 @@ class _PantallaAjustesState extends State<PantallaAjustes> {
         if (m != null && mounted) avisar(context, m);
       });
 
+  Future<void> _verResumenUnaPagina() => _conOcupado(() async {
+        final bytes = await InformePdf.generarResumenUnaPagina(Datos.i, dias: diasInforme);
+        await Printing.layoutPdf(onLayout: (_) async => bytes, name: 'GluControl_resumen_${hoyTexto()}.pdf');
+      });
+
+  Future<void> _comprobarCopiaAutomatica() => _conOcupado(() async {
+        final r = await Datos.i.comprobarCopiaAutomatica();
+        if (mounted) avisar(context, r);
+      });
+
   Future<void> _exportarJson() => _conOcupado(() async {
         final m = await Archivos.entregar(Uint8List.fromList(utf8.encode(Datos.i.exportarJson())),
             'GluControl_copia_${hoyTexto()}.json', 'application/json');
@@ -143,11 +159,17 @@ class _PantallaAjustesState extends State<PantallaAjustes> {
       avisar(context, 'El archivo no es una copia de GluControl', error: true);
       return;
     }
+    final revision = revisarCopia(j);
+    if (!revision.valida) {
+      avisar(context, revision.resumen, error: true);
+      return;
+    }
     final ok = await showDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
         title: const Text('Importar copia'),
-        content: const Text(
+        content: Text(
+            '${revision.resumen}\n\n'
             'Se añaden los registros de la copia a los que ya tienes y se sincronizan con todos tus dispositivos. '
             'Si importas dos veces la misma copia no se duplica nada.'),
         actions: [
@@ -223,8 +245,8 @@ class _PantallaAjustesState extends State<PantallaAjustes> {
           ])),
       Seccion('Informe para el médico',
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            const Text('PDF con resumen, tiempo en rango, medias por momento, HbA1c, medicación, peso y tensión, '
-                'observaciones y el diario de glucemias.'),
+            const Text('PDF completo con diario, o resumen de una página con media, tiempo en rango, hipos, '
+                'HbA1c y medicación para entregar en consulta.'),
             const SizedBox(height: 10),
             SegmentedButton<int>(
               showSelectedIcon: false,
@@ -240,12 +262,15 @@ class _PantallaAjustesState extends State<PantallaAjustes> {
             Wrap(spacing: 8, runSpacing: 8, children: [
               FilledButton.icon(onPressed: ocupado ? null : _verInforme, icon: const Icon(Icons.print_outlined), label: const Text('Ver / imprimir')),
               OutlinedButton.icon(onPressed: ocupado ? null : _guardarInforme, icon: const Icon(Icons.save_alt), label: const Text('Guardar / enviar')),
+              FilledButton.tonalIcon(onPressed: ocupado ? null : _verResumenUnaPagina, icon: const Icon(Icons.description_outlined), label: const Text('Resumen 1 página')),
             ]),
           ])),
       Seccion('Asistente IA',
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             const Text('Usa Claude con tu clave de la API de Anthropic. La clave se guarda cifrada solo en este '
-                'dispositivo (hay que ponerla en el móvil y en el PC).'),
+                'dispositivo (hay que ponerla en el móvil y en el PC). Modelo barato por defecto, '
+                'contexto reducido sin fecha de nacimiento ni contenido de informes, y tope de '
+                '${LimiteIA.limiteDiario} consultas al día en este dispositivo.'),
             const SizedBox(height: 10),
             TextField(
               controller: clave,
@@ -258,7 +283,12 @@ class _PantallaAjustesState extends State<PantallaAjustes> {
               ),
             ),
             const SizedBox(height: 10),
-            TextField(controller: modelo, decoration: const InputDecoration(labelText: 'Modelo', helperText: 'Por defecto ${Perfil.modeloIAPorDefecto}')),
+            TextField(controller: modelo, decoration: const InputDecoration(labelText: 'Modelo', helperText: 'Por defecto ${Perfil.modeloIAPorDefecto} (barato)')),
+            if (usoIA != null) ...[
+              const SizedBox(height: 6),
+              Text('Consultas de IA hoy en este dispositivo: $usoIA de ${LimiteIA.limiteDiario}.',
+                  style: const TextStyle(fontSize: 11.5, color: Tema.gris)),
+            ],
             const SizedBox(height: 10),
             Wrap(spacing: 8, runSpacing: 8, children: [
               FilledButton(onPressed: ocupado ? null : _guardarIA, child: const Text('Guardar')),
@@ -270,13 +300,16 @@ class _PantallaAjustesState extends State<PantallaAjustes> {
           ])),
       Seccion('Copias y exportación',
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            const Text('Tus datos ya se guardan en la nube y se sincronizan entre el móvil y el PC. '
-                'Aquí puedes sacar una copia propia o traer los datos de la versión anterior (HTML).'),
+            Text('Tus datos ya se guardan en la nube y se sincronizan entre el móvil y el PC. '
+                'Además, una vez al día se guarda en este dispositivo una copia automática cifrada'
+                '${Datos.i.ultimaCopiaAutomatica == null ? '' : ' (última: ${fechaBonita(fechaTexto(Datos.i.ultimaCopiaAutomatica!))})'}. '
+                'Aquí puedes comprobar que se puede restaurar, sacar una copia propia o traer los datos de la versión anterior (HTML).'),
             const SizedBox(height: 10),
             Wrap(spacing: 8, runSpacing: 8, children: [
               OutlinedButton.icon(onPressed: ocupado ? null : _exportarJson, icon: const Icon(Icons.backup_outlined), label: const Text('Copia completa (JSON)')),
               OutlinedButton.icon(onPressed: ocupado ? null : _exportarCsv, icon: const Icon(Icons.table_chart_outlined), label: const Text('Glucemias para Excel (CSV)')),
               FilledButton.tonalIcon(onPressed: ocupado ? null : _importar, icon: const Icon(Icons.upload_file), label: const Text('Importar copia')),
+              OutlinedButton.icon(onPressed: ocupado ? null : _comprobarCopiaAutomatica, icon: const Icon(Icons.verified_outlined), label: const Text('Comprobar copia automática')),
             ]),
             const SizedBox(height: 6),
             const Text('Importar admite las copias de GluControl v4 y v9 (las del navegador) y las de esta versión.',

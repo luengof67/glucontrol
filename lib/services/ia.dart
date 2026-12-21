@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import '../datos/analisis.dart';
 import '../datos/datos.dart';
 import '../datos/modelos.dart';
+import 'limite_ia.dart';
 
 /// Asistente con Claude (API de Anthropic).
 ///
@@ -29,6 +30,47 @@ class IA {
     } else {
       await _almacen.write(key: _kClave, value: k.trim());
     }
+  }
+
+  static const _kUsoFecha = 'gc_ia_uso_fecha';
+  static const _kUsoN = 'gc_ia_uso_n';
+
+  /// Modelo que se usa de verdad: vacío o el antiguo por defecto pasan al
+  /// barato; cualquier otro que el usuario haya escrito se respeta.
+  static String modeloEfectivo(String modelo) {
+    final m = modelo.trim();
+    return (m.isEmpty || m == Perfil.modeloIAAnterior)
+        ? Perfil.modeloIAPorDefecto
+        : m;
+  }
+
+  /// Consultas de IA hechas hoy en este dispositivo.
+  static Future<int> usoHoy() async {
+    final fecha = await _almacen.read(key: _kUsoFecha);
+    final n = int.tryParse(await _almacen.read(key: _kUsoN) ?? '');
+    return LimiteIA.usoDeHoy(fecha, n, hoyTexto());
+  }
+
+  static Future<void> _guardarUso(int n) async {
+    await _almacen.write(key: _kUsoFecha, value: hoyTexto());
+    await _almacen.write(key: _kUsoN, value: '$n');
+  }
+
+  /// Reserva una consulta contra el tope diario. Si la llamada falla, se
+  /// devuelve con [_devolverUso]: solo cuentan las que llegan a Anthropic.
+  static Future<void> _reservarUso() async {
+    final uso = await usoHoy();
+    if (!LimiteIA.puedeUsar(uso)) {
+      throw ErrorIA('Tope diario del asistente alcanzado '
+          '(${LimiteIA.limiteDiario} consultas). Se reinicia mañana; '
+          'es el candado de gasto de tu clave.');
+    }
+    await _guardarUso(uso + 1);
+  }
+
+  static Future<void> _devolverUso() async {
+    final uso = await usoHoy();
+    if (uso > 0) await _guardarUso(uso - 1);
   }
 
   static const sistema =
@@ -78,8 +120,9 @@ class IA {
     String n(double? v, [int dec = 0]) => v == null ? '-' : v.toStringAsFixed(dec);
     final b = StringBuffer()
       ..writeln('=== DATOS DEL PACIENTE EN GLUCONTROL (hoy ${fechaBonita(hoyTexto())}) ===')
-      ..writeln('Perfil: diabetes ${p.tipo}${p.fechaNac.isNotEmpty ? ', nacido el ${fechaBonita(p.fechaNac)}' : ''}'
-          '${p.altura != null ? ', altura ${p.altura!.round()} cm' : ''}.')
+      // Sin fecha de nacimiento, nombre ni médico: para ver patrones basta
+      // el tipo de diabetes y los objetivos.
+      ..writeln('Perfil: diabetes ${p.tipo}.')
       ..writeln('Objetivos: glucemia ${p.metaMin}-${p.metaMax} mg/dL, HbA1c < ${p.metaHba} %.')
       ..writeln()
       ..writeln('## GLUCEMIA (28 días)')
@@ -90,21 +133,21 @@ class IA {
     if (pm.isNotEmpty) {
       b.writeln('Media por momento: ${pm.entries.map((e) => '${Momento.de(e.key).corto} ${e.value.$1.round()} (${e.value.$2})').join('; ')}.');
     }
-    b.writeln('Últimas 40 medidas:');
-    for (final l in d.lecturas.take(40)) {
+    b.writeln('Últimas 20 medidas:');
+    for (final l in d.lecturas.take(20)) {
       b.writeln('- ${l.fecha} ${l.hora} ${Momento.de(l.momento).corto}: ${l.valor}${l.notas.isNotEmpty ? ' (${l.notas})' : ''}');
     }
     b
       ..writeln()
       ..writeln('## HbA1c');
-    for (final h in d.hba1c.take(6)) {
+    for (final h in d.hba1c.take(4)) {
       b.writeln('- ${h.fecha}: ${h.valor} %');
     }
     if (d.hba1c.isEmpty) b.writeln('Sin datos');
     b
       ..writeln()
-      ..writeln('## PESO Y TENSIÓN (últimos 8)');
-    for (final v in d.vitales.take(8)) {
+      ..writeln('## PESO Y TENSIÓN (últimos 4)');
+    for (final v in d.vitales.take(4)) {
       b.writeln('- ${v.fecha}: peso ${v.peso ?? '-'} kg, IMC ${p.imc(v.peso) ?? '-'}, '
           'tensión ${v.ts != null ? '${v.ts}/${v.td}' : '-'}, pulso ${v.pulso ?? '-'}');
     }
@@ -119,9 +162,9 @@ class IA {
     b.writeln('Tomas de hoy: ${d.tomas.where((t) => t.fecha == hoy).map((t) => '${t.nombre} ${t.hora}').join(', ')}');
     b
       ..writeln()
-      ..writeln('## COMIDAS (últimas 20)');
+      ..writeln('## COMIDAS (últimas 10)');
     final pares = {for (final x in emparejarComidas(d, dias: 30)) x.comida.id: x};
-    for (final c in d.comidas.take(20)) {
+    for (final c in d.comidas.take(10)) {
       final par = pares[c.id];
       b.writeln('- ${c.fecha} ${c.hora} ${TipoComida.nombreDe(c.tipo)}: ${c.alimentos}'
           '${c.kcal > 0 ? ', ${c.kcal} kcal' : ''}${c.hc != null ? ', ${c.hc} g HC' : ''}, IG ${c.ig}'
@@ -130,15 +173,14 @@ class IA {
     b
       ..writeln()
       ..writeln('## CITAS PRÓXIMAS');
-    for (final c in d.citas.where((c) => c.fecha.compareTo(hoy) >= 0).take(5)) {
+    for (final c in d.citas.where((c) => c.fecha.compareTo(hoy) >= 0).take(3)) {
       b.writeln('- ${c.fecha} ${c.hora}: ${Cita.tipos[c.tipo] ?? c.tipo} ${c.especialista}');
     }
     b
       ..writeln()
-      ..writeln('## INFORMES RECIENTES');
-    for (final i in d.informes.take(5)) {
-      final cont = i.contenido.length > 300 ? '${i.contenido.substring(0, 300)}…' : i.contenido;
-      b.writeln('- ${i.fecha} ${i.titulo}: $cont');
+      ..writeln('## INFORMES RECIENTES (solo título y fecha, sin contenido)');
+    for (final i in d.informes.take(3)) {
+      b.writeln('- ${i.fecha} ${i.titulo}');
     }
     b.writeln('=== FIN ===');
     return b.toString();
@@ -146,25 +188,34 @@ class IA {
 
   /// Llamada a la API. [mensajes]: lista de (rol, texto) con rol 'user' o 'assistant'.
   static Future<String> preguntar(String modelo, List<(String, String)> mensajes,
-      {String? sistemaExtra, int maxTokens = 2000}) async {
+      {String? sistemaExtra, int maxTokens = 1200}) async {
     final k = await clave();
     if (k == null) throw ErrorIA('Falta la clave de la API de Anthropic. Ponla en Ajustes.');
-    return _llamar(k, {
-      'model': modelo,
+    await _reservarUso();
+    try {
+      return await _llamar(k, {
+        'model': modeloEfectivo(modelo),
       'max_tokens': maxTokens,
       'system': sistemaExtra == null ? sistema : '$sistema\n\n$sistemaExtra',
-      'messages': [
-        for (final (rol, texto) in mensajes) {'role': rol, 'content': texto}
-      ],
-    });
+        'messages': [
+          for (final (rol, texto) in mensajes) {'role': rol, 'content': texto}
+        ],
+      });
+    } catch (_) {
+      await _devolverUso();
+      rethrow;
+    }
   }
 
   /// Analiza la foto de un plato. Devuelve alimentos, kcal, hc (g) e ig.
   static Future<Map<String, dynamic>> analizarPlato(String modelo, Uint8List jpeg) async {
     final k = await clave();
     if (k == null) throw ErrorIA('Falta la clave de la API de Anthropic. Ponla en Ajustes.');
-    final texto = await _llamar(k, {
-      'model': modelo,
+    await _reservarUso();
+    final String texto;
+    try {
+      texto = await _llamar(k, {
+        'model': modeloEfectivo(modelo),
       'max_tokens': 600,
       'messages': [
         {
@@ -184,8 +235,12 @@ class IA {
             }
           ]
         }
-      ],
-    });
+        ],
+      });
+    } catch (_) {
+      await _devolverUso();
+      rethrow;
+    }
     final limpio = texto.replaceAll(RegExp(r'```(json)?'), '').trim();
     final ini = limpio.indexOf('{'), fin = limpio.lastIndexOf('}');
     if (ini < 0 || fin <= ini) throw ErrorIA('La respuesta no se ha podido leer.');

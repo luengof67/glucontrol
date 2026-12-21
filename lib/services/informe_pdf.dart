@@ -267,4 +267,117 @@ class InformePdf {
     ));
     return doc.save();
   }
+
+  /// Resumen de UNA página para la consulta: media, tiempo en rango, hipos,
+  /// HbA1c, medicación y peso/tensión. Sin diario: eso va en el informe
+  /// completo. Todo recortado para que quepa en una hoja A4.
+  static Future<Uint8List> generarResumenUnaPagina(Datos d, {int dias = 90}) async {
+    final doc = await FuentesPdf.documento();
+    final p = d.perfil;
+    final hoy = DateTime.now();
+    final desde = fechaTexto(hoy.subtract(Duration(days: dias - 1)));
+    final r = Resumen.de(ultimosDias(d.lecturas, dias), p);
+    final pm = mediasPorMomento(ultimosDias(d.lecturas, dias));
+    final patrones = buscarPatrones(d).take(3).toList();
+    final vit = d.vitales.firstOrNull;
+    final hba = d.hba1c.firstOrNull;
+
+    String n0(double? v) => v == null ? '—' : v.round().toString();
+    String n1(double? v) => v == null ? '—' : v.toStringAsFixed(1).replaceAll('.', ',');
+
+    pw.Widget kpi(String etiqueta, String valor, [String sub = '']) => pw.Expanded(
+          child: pw.Container(
+            margin: const pw.EdgeInsets.symmetric(horizontal: 3),
+            padding: const pw.EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+            decoration: pw.BoxDecoration(
+              color: _suave,
+              borderRadius: pw.BorderRadius.circular(6),
+              border: pw.Border.all(color: _borde, width: .5),
+            ),
+            child: pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
+              pw.Text(etiqueta.toUpperCase(),
+                  style: const pw.TextStyle(fontSize: 7.5, color: _gris, letterSpacing: .8)),
+              pw.Text(valor, style: pw.TextStyle(fontSize: 16, fontWeight: pw.FontWeight.bold, color: _barra)),
+              if (sub.isNotEmpty) pw.Text(sub, style: const pw.TextStyle(fontSize: 7.5, color: _gris)),
+            ]),
+          ),
+        );
+
+    pw.Widget seccion(String t) => pw.Padding(
+          padding: const pw.EdgeInsets.only(top: 12, bottom: 5),
+          child: pw.Text(t.toUpperCase(),
+              style: pw.TextStyle(fontSize: 9.5, fontWeight: pw.FontWeight.bold, color: _acento, letterSpacing: 1.2)),
+        );
+
+    doc.addPage(pw.Page(
+      pageFormat: PdfPageFormat.a4,
+      margin: const pw.EdgeInsets.fromLTRB(36, 32, 36, 32),
+      build: (c) => pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
+        pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [
+          pw.Text('GLUCONTROL · RESUMEN PARA CONSULTA',
+              style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold, color: _barra, letterSpacing: 1.1)),
+          pw.Text('${fechaBonita(desde)} – ${fechaBonita(hoyTexto())}',
+              style: const pw.TextStyle(fontSize: 9, color: _gris)),
+        ]),
+        pw.SizedBox(height: 4),
+        pw.Text(
+            '${p.nombre.isNotEmpty ? '${p.nombre} · ' : ''}Diabetes ${p.tipo} · últimos $dias días · '
+            'objetivo ${p.metaMin}–${p.metaMax} mg/dL, HbA1c < ${n1(p.metaHba)} %'
+            '${p.medico.isNotEmpty ? ' · ${p.medico}' : ''}',
+            style: const pw.TextStyle(fontSize: 9, color: _gris)),
+        pw.SizedBox(height: 10),
+        pw.Row(children: [
+          kpi('Media', '${n0(r.media)} mg/dL', '${r.n} medidas'),
+          kpi('En rango', '${n0(r.tir)} %', '${p.metaMin}–${p.metaMax} mg/dL'),
+          kpi('Hipos', '${r.hipos}', 'muy bajas (<54): ${r.bandas[Nivel.muyBaja]}'),
+          kpi('Variabilidad', r.cv == null ? '—' : '${n0(r.cv)} % CV', 'objetivo ≤ 36 %'),
+        ]),
+        pw.SizedBox(height: 6),
+        pw.Row(children: [
+          kpi('HbA1c estimada', r.gmi == null ? '—' : '${n1(r.gmi)} %', 'GMI del periodo'),
+          kpi('HbA1c laboratorio', hba == null ? '—' : '${n1(hba.valor)} %',
+              hba == null ? 'sin datos' : fechaBonita(hba.fecha)),
+          kpi('Mín – Máx', r.n == 0 ? '—' : '${r.minimo} – ${r.maximo}', 'mg/dL'),
+          kpi('Peso / tensión',
+              vit == null ? '—' : '${vit.peso == null ? '—' : '${n1(vit.peso)} kg'}',
+              vit == null
+                  ? 'sin datos'
+                  : '${vit.ts == null ? '' : '${vit.ts}/${vit.td} · '}${fechaBonita(vit.fecha)}'),
+        ]),
+        if (pm.isNotEmpty) ...[
+          seccion('Media por momento'),
+          pw.Wrap(spacing: 14, runSpacing: 3, children: [
+            for (final e in pm.entries)
+              pw.Text('${Momento.de(e.key).nombre}: ${n0(e.value.$1)} (${e.value.$2})',
+                  style: const pw.TextStyle(fontSize: 9)),
+          ]),
+        ],
+        if (d.medicamentos.isNotEmpty) ...[
+          seccion('Medicación'),
+          for (final m in d.medicamentos.take(8))
+            pw.Padding(
+              padding: const pw.EdgeInsets.only(bottom: 2),
+              child: pw.Text(
+                  '• ${m.nombre} ${m.dosis} (${m.tipo})'
+                  '${m.horarios.isEmpty ? '' : ' · ${m.horarios.join(', ')}'}'
+                  ' · tomas en el periodo: ${d.tomas.where((t) => t.medId == m.id && t.fecha.compareTo(desde) >= 0).length}',
+                  style: const pw.TextStyle(fontSize: 9)),
+            ),
+          if (d.medicamentos.length > 8)
+            pw.Text('… y ${d.medicamentos.length - 8} más en el informe completo.',
+                style: const pw.TextStyle(fontSize: 8.5, color: _gris)),
+        ],
+        if (patrones.isNotEmpty) ...[
+          seccion('A comentar'),
+          for (final pt in patrones)
+            pw.Bullet(text: '${pt.titulo}: ${pt.texto}', style: const pw.TextStyle(fontSize: 9)),
+        ],
+        pw.Spacer(),
+        pw.Text('Generado con GluControl el ${fechaBonita(hoyTexto())}. Datos registrados por el paciente; '
+            'el diario completo va en el informe largo.',
+            style: const pw.TextStyle(fontSize: 7.5, color: _gris)),
+      ]),
+    ));
+    return doc.save();
+  }
 }

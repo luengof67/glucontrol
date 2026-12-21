@@ -423,7 +423,13 @@ class Perfil {
     this.modeloIA = modeloIAPorDefecto,
   });
 
-  static const modeloIAPorDefecto = 'claude-sonnet-5-5';
+  /// Modelo barato por defecto: el asistente resume datos ya calculados,
+  /// no necesita el modelo grande. Quien quiera otro lo cambia en Ajustes.
+  static const modeloIAPorDefecto = 'claude-haiku-4-5-20251001';
+
+  /// El que venía por defecto antes: se trata como «sin elegir» y pasa al
+  /// barato, para que el cambio de coste llegue también a quien ya lo tenía.
+  static const modeloIAAnterior = 'claude-sonnet-5-5';
 
   factory Perfil.deMapa(Map m) => Perfil(
         nombre: _s(m, 'nombre'),
