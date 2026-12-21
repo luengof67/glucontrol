@@ -5,13 +5,18 @@ import 'package:timezone/data/latest_all.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
 
 import '../datos/datos.dart';
+import '../datos/modelos.dart';
+import '../datos/rutina_avisos.dart';
 
 /// Notificaciones: recordatorios, tomas de medicación y stock.
 ///
-/// - Android: cada aviso se programa una vez y se repite solo (cada día o
-///   cada semana); sobrevive a reinicios del teléfono.
-/// - Windows no admite avisos repetidos: se programan los de los próximos
-///   7 días cada vez que se abre la app o cambia algo.
+/// - Los avisos comprobables (medida de un momento concreto y tomas de
+///   medicación) solo suenan si falta apuntarlo: se programan uno a uno
+///   para los próximos 7 días, saltando los días ya hechos, y al apuntar
+///   la medida o la toma se reprograma todo y el aviso de hoy desaparece.
+///   Se renuevan cada vez que se abre la app o cambian los datos.
+/// - El resto (citas, otros, glucemia sin momento) se repite solo en
+///   Android; en Windows también va en ventana de 7 días.
 class Avisos {
   static final _p = FlutterLocalNotificationsPlugin();
   static bool _listo = false;
@@ -54,10 +59,12 @@ class Avisos {
   }
 
   /// Android 13+: pide permiso para mostrar notificaciones.
-  static Future<void> pedirPermiso() async {
-    if (!_listo || !_android) return;
+  /// Devuelve si quedó permitido (en Windows no hace falta pedirlo).
+  static Future<bool> pedirPermiso() async {
+    if (!_listo) return false;
+    if (!_android) return true;
     final a = _p.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
-    await a?.requestNotificationsPermission();
+    return await a?.requestNotificationsPermission() ?? false;
   }
 
   static Future<void> probar() async {
@@ -68,20 +75,38 @@ class Avisos {
   }
 
   /// Vuelve a programar todo a partir de los recordatorios y medicamentos.
-  /// Solo hace algo si ha cambiado alguno de ellos (o si [forzar]).
+  /// Solo hace algo si ha cambiado alguno de ellos, o si una medida/toma de
+  /// hoy ha pasado a estar hecha (o al revés), o si [forzar].
   static Future<void> reprogramar(Datos d, {bool forzar = false}) async {
     if (!_listo) return;
     final items = <_Item>[];
     for (final r in d.recordatorios.where((r) => r.activo && r.dias.isNotEmpty)) {
-      items.add(_Item('r${r.id}', _titulo(r.tipo), r.nombre, r.hora, r.dias));
+      final comprobable = r.tipo == 'glucemia' && r.momento.isNotEmpty;
+      items.add(_Item(
+        'r${r.id}',
+        _titulo(r.tipo),
+        comprobable ? '${r.nombre} · ${Momento.de(r.momento).nombre}' : r.nombre,
+        r.hora,
+        r.dias,
+        hechoEn: comprobable
+            ? (fecha) => medidaHecha(d.lecturas, r.momento, fecha)
+            : null,
+      ));
     }
     for (final m in d.medicamentos.where((m) => m.avisar)) {
       for (final h in m.horarios) {
-        items.add(_Item('m${m.id}$h', 'Toca tomar ${m.nombre}',
-            '${m.dosis.isNotEmpty ? '${m.dosis} · ' : ''}$h${m.stockBajo || m.agotado ? ' · quedan ${m.stock}' : ''}',
-            h, const [0, 1, 2, 3, 4, 5, 6]));
+        items.add(_Item(
+          'm${m.id}$h',
+          'Toca tomar ${m.nombre}',
+          '${m.dosis.isNotEmpty ? '${m.dosis} · ' : ''}$h${m.stockBajo || m.agotado ? ' · quedan ${m.stock}' : ''}',
+          h,
+          const [0, 1, 2, 3, 4, 5, 6],
+          hechoEn: (fecha) => tomaHecha(d.tomas, m, h, fecha),
+        ));
       }
     }
+    // La firma incluye si lo de hoy ya está hecho: al apuntar la medida o
+    // la toma cambia la firma, se reprograma y el aviso de hoy se cancela.
     final firma = '${fechaTexto(DateTime.now())}|${items.map((i) => i.firma).join(';')}';
     if (!forzar && firma == _ultimaFirma) return;
     _ultimaFirma = firma;
@@ -101,7 +126,8 @@ class Avisos {
       final p = it.hora.split(':');
       final h = int.tryParse(p.first) ?? 9, mi = p.length > 1 ? int.tryParse(p[1]) ?? 0 : 0;
       try {
-        if (_android) {
+        if (_android && it.hechoEn == null) {
+          // No comprobable: se repite solo, como siempre.
           if (it.dias.length == 7) {
             await _p.zonedSchedule(
                 id: _id(it.clave),
@@ -124,16 +150,20 @@ class Avisos {
             }
           }
         } else {
-          // Windows: una a una, los próximos 7 días.
-          for (var k = 0; k < 7; k++) {
-            final dia = tz.TZDateTime(tz.local, ahora.year, ahora.month, ahora.day + k, h, mi);
-            if (!dia.isAfter(ahora)) continue;
-            if (!it.dias.contains(dia.weekday % 7)) continue;
+          // Comprobable (o Windows): uno a uno, próximos 7 días, saltando
+          // los días en que ya está hecho.
+          final fechas = proximasFechasAviso(
+            DateTime(ahora.year, ahora.month, ahora.day, ahora.hour, ahora.minute),
+            it.hora,
+            it.dias,
+            hechoEn: it.hechoEn,
+          );
+          for (final f in fechas) {
             await _p.zonedSchedule(
-                id: _id('${it.clave}@${fechaTexto(dia)}'),
+                id: _id('${it.clave}@${fechaTexto(f)}'),
                 title: it.titulo,
                 body: it.cuerpo,
-                scheduledDate: dia,
+                scheduledDate: tz.TZDateTime(tz.local, f.year, f.month, f.day, f.hour, f.minute),
                 notificationDetails: _detalles,
                 androidScheduleMode: modo);
           }
@@ -192,6 +222,11 @@ class Avisos {
 class _Item {
   final String clave, titulo, cuerpo, hora;
   final List<int> dias;
-  _Item(this.clave, this.titulo, this.cuerpo, this.hora, this.dias);
-  String get firma => '$clave|$titulo|$cuerpo|$hora|${dias.join(',')}';
+
+  /// Si no es nulo, el aviso solo suena los días en que esto sea falso
+  /// (falta la medida o la toma de ese día).
+  final bool Function(String fecha)? hechoEn;
+  _Item(this.clave, this.titulo, this.cuerpo, this.hora, this.dias, {this.hechoEn});
+  String get firma =>
+      '$clave|$titulo|$cuerpo|$hora|${dias.join(',')}|${hechoEn == null ? '-' : hechoEn!(hoyTexto())}';
 }

@@ -303,12 +303,16 @@ class Recordatorio extends Registro {
   String nombre, hora, tipo;
   List<int> dias; // 0 = domingo ... 6 = sábado (como en JS)
   bool activo;
+  // Momento de medición ('ayunas', 'antes_comida'...) si es de glucemia:
+  // con él, el aviso solo suena si falta esa medida. Vacío = aviso siempre.
+  String momento;
   Recordatorio(super.id,
       {required this.nombre,
       required this.hora,
       this.tipo = 'otro',
       this.dias = const [0, 1, 2, 3, 4, 5, 6],
-      this.activo = true});
+      this.activo = true,
+      this.momento = ''});
 
   factory Recordatorio.deMapa(String id, Map m) => Recordatorio(id,
       nombre: _s(m, 'nombre'),
@@ -317,11 +321,12 @@ class Recordatorio extends Registro {
       dias: (m['dias'] is List)
           ? (m['dias'] as List).map((e) => int.tryParse(e.toString()) ?? -1).where((e) => e >= 0 && e <= 6).toList()
           : [0, 1, 2, 3, 4, 5, 6],
-      activo: m['activo'] != false);
+      activo: m['activo'] != false,
+      momento: _s(m, 'momento'));
 
   @override
-  Map<String, dynamic> aMapa() =>
-      {'nombre': nombre, 'hora': hora, 'tipo': tipo, 'dias': dias, 'activo': activo};
+  Map<String, dynamic> aMapa() => _limpio(
+      {'nombre': nombre, 'hora': hora, 'tipo': tipo, 'dias': dias, 'activo': activo, 'momento': momento});
 }
 
 // ─── Citas, informes y contactos ───────────────────────────────────────────

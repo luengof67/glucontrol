@@ -18,7 +18,7 @@ quedan guardadas en `legacy/` como referencia.
 | Comida y glucosa | Cruza comidas y glucemias (antes / 1-3 h después): subida media por IG y por comida del día, y las comidas que más te suben. |
 | Peso y tensión | Registros, IMC, peso objetivo con progreso, gráficas. |
 | Medicación | Stock con días restantes, tomas de hoy por horario (casillas), reponer, deshacer toma, **aviso a cada hora de toma**. |
-| Recordatorios | Por días de la semana; notificaciones en Android y en Windows. |
+| Recordatorios | Rutina de medición por momentos y avisos por días de la semana; los de medida con momento y los de medicación **solo suenan si falta apuntarlo**. Notificaciones en Android y en Windows. |
 | Citas, Informes, Emergencias | Citas próximas/pasadas; informes con foto y buscador; contactos con llamada y WhatsApp con tus datos, botón 112. |
 | Asistente IA | Análisis rápidos y chat con Claude sobre tus datos (clave propia de Anthropic, modelo barato por defecto, contexto reducido sin fecha de nacimiento ni contenido de informes y tope de 30 consultas/día por dispositivo). |
 | Ajustes | Perfil y objetivos, **informe PDF para el médico** (completo o resumen de una página), copia automática diaria cifrada comprobable, copia JSON, CSV para Excel, importar copias antiguas con revisión previa, clave de la IA. |
@@ -88,8 +88,10 @@ También se lanzan al crear un tag `v*` (APK) o `win-v*` (Windows).
   `docs/proyecto-propio/` (reglas versionadas y pasos), sin migrar todavía. En Windows la app usa una instancia de Firebase con nombre
   propio y sin persistencia de Firestore (mismo arreglo que ConsultaPrecios,
   incluido el parche del plugin en el workflow).
-- Notificaciones con `flutter_local_notifications`: en Android se repiten solas;
-  en Windows se programan los 7 días siguientes cada vez que se abre la app.
+- Notificaciones con `flutter_local_notifications`: los avisos comprobables
+  (medida de un momento y tomas) solo suenan si falta apuntarlo; se programan
+  para los próximos 7 días saltando lo ya hecho y se renuevan al abrir la app
+  o cambiar los datos. El resto se repite solo en Android.
 - La clave de Anthropic se guarda cifrada en cada dispositivo
   (`flutter_secure_storage`), nunca en Firebase.
 - Las fotos (informes) se reducen a JPEG y van dentro del propio registro.

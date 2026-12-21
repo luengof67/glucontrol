@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import '../../datos/datos.dart';
 import '../../datos/modelos.dart';
+import '../../datos/rutina_avisos.dart';
 import '../../services/avisos.dart';
 import '../comun.dart';
 import '../tema.dart';
@@ -31,7 +32,7 @@ class _Form extends StatefulWidget {
 
 class _FormState extends State<_Form> {
   final nombre = TextEditingController();
-  String hora = '09:00', tipo = 'glucemia';
+  String hora = '09:00', tipo = 'glucemia', momento = '';
   Set<int> dias = {0, 1, 2, 3, 4, 5, 6};
   String? error;
 
@@ -43,6 +44,7 @@ class _FormState extends State<_Form> {
       nombre.text = r.nombre;
       hora = r.hora;
       tipo = r.tipo;
+      momento = r.momento;
       dias = r.dias.toSet();
     }
   }
@@ -57,6 +59,7 @@ class _FormState extends State<_Form> {
       ..nombre = nombre.text.trim()
       ..hora = hora
       ..tipo = tipo
+      ..momento = tipo == 'glucemia' ? momento : ''
       ..dias = (dias.toList()..sort());
     Datos.i.guardar(Col.recordatorios, r);
     Navigator.pop(context);
@@ -84,6 +87,18 @@ class _FormState extends State<_Form> {
             const SizedBox(width: 10),
             Expanded(child: Desplegable<String>('Tipo', tipo, _tipos, (v) => setState(() => tipo = v))),
           ]),
+          if (tipo == 'glucemia') ...[
+            Desplegable<String>(
+                'Momento de la medida',
+                momento,
+                {
+                  '': 'Sin momento concreto (avisa siempre)',
+                  for (final m in Momento.lista.where((m) => m.clave != 'otro')) m.clave: m.nombre,
+                },
+                (v) => setState(() => momento = v)),
+            const Text('Con momento, el aviso solo suena si falta esa medida ese día.',
+                style: TextStyle(fontSize: 11.5, color: Tema.gris)),
+          ],
           Wrap(spacing: 4, children: [
             for (final d in _orden)
               FilterChip(
@@ -107,6 +122,11 @@ class PantallaRecordatorios extends StatelessWidget {
         body: ConDatos(builder: (c, d) {
           final windows = !kIsWeb && defaultTargetPlatform == TargetPlatform.windows;
           final meds = d.medicamentos.where((m) => m.avisar && m.horarios.isNotEmpty).toList();
+          final momentosConAviso = {
+            for (final r in d.recordatorios.where((r) => r.tipo == 'glucemia')) r.momento
+          };
+          final rutinaFaltante =
+              rutinaMedicion.where((x) => !momentosConAviso.contains(x.$1)).toList();
           return Pagina([
             Rotulo('Recordatorios'),
             if (d.recordatorios.isEmpty) const Tarjeta(child: Vacio('Sin recordatorios.')),
@@ -121,7 +141,8 @@ class PantallaRecordatorios extends StatelessWidget {
                     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                       Text(r.nombre, style: TextStyle(fontWeight: FontWeight.w600, color: r.activo ? Tema.texto : Tema.gris)),
                       Text(
-                          '${r.hora} · ${r.dias.length == 7 ? 'Todos los días' : _orden.where(r.dias.contains).map((x) => _dias[x]).join(', ')}',
+                          '${r.hora} · ${r.dias.length == 7 ? 'Todos los días' : _orden.where(r.dias.contains).map((x) => _dias[x]).join(', ')}'
+                          '${r.tipo == 'glucemia' && r.momento.isNotEmpty ? ' · ${Momento.de(r.momento).corto} · solo si falta' : ''}',
                           style: const TextStyle(fontSize: 12.5, color: Tema.gris)),
                     ]),
                   ),
@@ -149,22 +170,65 @@ class PantallaRecordatorios extends StatelessWidget {
                       ]),
                     ),
                   const SizedBox(height: 4),
-                  const Text('Se activan o quitan desde cada medicamento.', style: TextStyle(fontSize: 11.5, color: Tema.gris)),
+                  const Text('Se activan o quitan desde cada medicamento. Solo suenan si falta esa toma.', style: TextStyle(fontSize: 11.5, color: Tema.gris)),
                 ]),
               ),
             ],
+            Rotulo('Rutina de medición'),
+            Tarjeta(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                const Text(
+                    'Un aviso por momento (ayunas, antes y después de cada comida y antes de dormir) '
+                    'que solo suena si falta esa medida. Las horas de partida se editan en cada aviso.'),
+                const SizedBox(height: 8),
+                if (rutinaFaltante.isEmpty)
+                  const Text('Ya tienes aviso para todos los momentos.',
+                      style: TextStyle(fontSize: 12.5, color: Tema.gris))
+                else
+                  FilledButton.icon(
+                      onPressed: () async {
+                        await Avisos.pedirPermiso();
+                        for (final (clave, hora) in rutinaFaltante) {
+                          d.guardar(
+                              Col.recordatorios,
+                              Recordatorio('',
+                                  nombre: 'Medir glucosa',
+                                  hora: hora,
+                                  tipo: 'glucemia',
+                                  momento: clave));
+                        }
+                        if (context.mounted) {
+                          avisar(context, 'Rutina creada: ajusta las horas a tu día');
+                        }
+                      },
+                      icon: const Icon(Icons.water_drop_outlined),
+                      label: Text(rutinaFaltante.length == rutinaMedicion.length
+                          ? 'Crear mi rutina de medición'
+                          : 'Añadir los momentos que faltan (${rutinaFaltante.length})')),
+              ]),
+            ),
             Rotulo('Notificaciones'),
             Nota(
               'Cómo funcionan',
-              windows
-                  ? 'En Windows los avisos salen aunque la app esté cerrada, durante los 7 días siguientes a la última '
-                      'vez que la abriste. Ábrela de vez en cuando para que se renueven.'
-                  : 'Los avisos se repiten solos cada día o semana, aunque la app esté cerrada. Si no te llegan, revisa '
-                      'que GluControl tenga permiso de notificaciones y que el ahorro de batería no la limite.',
+              'Los avisos de medición con momento y los de medicación solo suenan si falta apuntarlo: '
+                  'si ya está hecho, no molestan. Se programan para los próximos 7 días y se renuevan al abrir '
+                  'la app, así que ábrela de vez en cuando. '
+                  '${windows ? '' : 'Si no te llegan, revisa el permiso de notificaciones y que el ahorro de batería no limite GluControl.'}',
             ),
             Padding(
               padding: const EdgeInsets.all(12),
               child: Wrap(spacing: 8, runSpacing: 8, children: [
+                if (!windows)
+                  OutlinedButton.icon(
+                      onPressed: () async {
+                        final ok = await Avisos.pedirPermiso();
+                        if (context.mounted) {
+                          avisar(context,
+                              ok ? 'Permiso de notificaciones concedido' : 'Sin permiso: actívalo en Ajustes del móvil');
+                        }
+                      },
+                      icon: const Icon(Icons.notifications_outlined),
+                      label: const Text('Permitir notificaciones')),
                 OutlinedButton.icon(
                     onPressed: () async {
                       await Avisos.probar();
