@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Iconos de notificación: el plugin los busca por nombre en tiempo de
+  ejecución (getIdentifier), así que para el optimizador de recursos de
+  la compilación release parecen no usarse y los borraba del APK. Sin
+  esto, en el móvil salía «The resource ic_launcher could not be found»
+  aunque los PNG estuvieran en el proyecto.
+-->
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@drawable/ic_stat_gota,@drawable/ic_launcher" />
