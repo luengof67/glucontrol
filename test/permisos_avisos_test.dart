@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:glucontrol/datos/permisos_avisos.dart';
 
@@ -90,6 +92,20 @@ void main() {
       expect(siguienteIconoNotificacion('ic_stat_gota'), 'ic_launcher');
       expect(siguienteIconoNotificacion('ic_launcher'), isNull);
       expect(siguienteIconoNotificacion('otro'), isNull);
+    });
+
+    test('cada icono existe como drawable y keep.xml lo conserva en el APK', () {
+      // El plugin busca el icono por nombre en tiempo de ejecución; sin
+      // keep.xml el optimizador de recursos lo borra del APK release y
+      // la inicialización cae con «resource ... could not be found».
+      final keep = File('android/app/src/main/res/raw/keep.xml').readAsStringSync();
+      for (final icono in iconosNotificacion) {
+        expect(File('android/app/src/main/res/drawable/$icono.png').existsSync(),
+            isTrue,
+            reason: 'falta drawable/$icono.png');
+        expect(keep, contains('@drawable/$icono'),
+            reason: 'keep.xml no conserva @drawable/$icono');
+      }
     });
   });
 }

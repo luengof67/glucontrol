@@ -70,6 +70,13 @@ bool permisoConcedido(bool? estadoReal, bool? respuestaPeticion) =>
 /// Iconos de notificación a probar, en orden: primero la gota de siempre
 /// y, si el móvil no la resuelve, el icono de la app. Antes un icono que
 /// no se encontraba tumbaba toda la preparación y no había avisos.
+///
+/// Ojo: como solo se nombran aquí como texto, el optimizador de recursos
+/// de la compilación release los daba por no usados y los borraba del
+/// APK (en el móvil: «The resource ic_launcher could not be found»,
+/// aunque los PNG estuvieran en el proyecto). Se conservan gracias a
+/// android/app/src/main/res/raw/keep.xml; si se cambia un nombre aquí,
+/// hay que cambiarlo también allí.
 const iconosNotificacion = ['ic_stat_gota', 'ic_launcher'];
 
 /// Siguiente icono a probar tras fallar [actual], o nulo si ya no quedan.
